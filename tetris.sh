@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 declare -r TITLE="TETRISH"
-declare -r VERSION="1.0.1"
+declare -r VERSION="1.0.2"
 declare -r AUTHOR="Rodney Shupe <rodney@shupe.ca>"
 declare -r ABOUT="A clone of the original text-based Tetris for standard terminals, written in Bash."
 
