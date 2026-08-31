@@ -105,6 +105,35 @@ chmod +x tetris.sh
 
 You can also run it explicitly with bash: `bash tetris.sh`.
 
+## Run it straight from the web
+
+You can play without cloning the repo by piping the script straight into bash:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rodneyshupe/tetrish/main/tetris.sh | bash
+```
+
+### Passing flags
+
+In a plain `curl ... | bash` pipe, anything you append after `bash` is passed to
+**bash itself, not to the game**. To pass flags to the game, use one of these:
+
+```bash
+# Process substitution: bash runs the downloaded file as $0, so flags after it
+# go to the script.
+bash <(curl -fsSL https://raw.githubusercontent.com/rodneyshupe/tetrish/main/tetris.sh) --colour
+
+# Plain pipe with `-s --`: `-s` tells bash to read the script from stdin, and
+# everything after `--` becomes the script's positional arguments.
+curl -fsSL https://raw.githubusercontent.com/rodneyshupe/tetrish/main/tetris.sh | bash -s -- --colour
+```
+
+Either form accepts any of the game's flags, e.g. `--next`, `--level 5`.
+
+> **Caution:** piping a remote script straight into a shell runs whatever that
+> URL currently serves, sight unseen. Read the source first if you don't trust
+> it.
+
 ## How to play
 
 Tetriminos fall from the top of the playfield one at a time. Shift and rotate

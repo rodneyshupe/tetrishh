@@ -855,7 +855,7 @@ function read_key_timeout() {
     KEY=""; WAITED_MS=0
     while (( WAITED_MS < remain )); do
         ch=""
-        IFS= read -rs ch    # returns after ~POLL_MS (empty) or on a keypress
+        IFS= read -rs ch </dev/tty    # returns after ~POLL_MS (empty) or on a keypress
         WAITED_MS=$(( WAITED_MS + POLL_MS ))
         if [[ -n "$ch" ]]; then
             decode_key "$ch"
@@ -895,7 +895,7 @@ function read_key() {
     local ch status
     while :; do
         ch=""
-        IFS= read -rs ch; status=$?
+        IFS= read -rs ch </dev/tty; status=$?
         # A non-empty read is a normal key. A status-0 read with empty content
         # means Enter was pressed (the newline delimiter was consumed). Either
         # counts as "a key"; a nonzero status with empty content is just the
@@ -908,7 +908,7 @@ function read_key() {
 # Put the terminal into the non-canonical, no-echo, VMIN=0/VTIME=1 mode the poll
 # loop relies on (a bare `read` returns after ~0.1s or on a keypress).
 function set_play_tty() {
-    stty -echo -icanon min 0 time 1 2>/dev/null
+    stty -echo -icanon min 0 time 1 2>/dev/null </dev/tty
 }
 
 # ---------------------------------------------------------------------------
@@ -1160,11 +1160,11 @@ function main() {
 
     check_screen_size || exit 1
 
-    SANE_TTY=$(stty -g)
+    SANE_TTY=$(stty -g </dev/tty)
     set_play_tty              # non-canonical, no-echo, VMIN=0/VTIME=1 for timed input
     printf '%s[?25l' "$ESC"   # hide cursor
 
-    trap 'stty "$SANE_TTY"; printf "%s[?25h" "$ESC"; printf "%s" "$clear_screen"; exit 0' EXIT INT TERM
+    trap 'stty "$SANE_TTY" </dev/tty; printf "%s[?25h" "$ESC"; printf "%s" "$clear_screen"; exit 0' EXIT INT TERM
 
     welcome
     while (( exit_game == FALSE )); do
