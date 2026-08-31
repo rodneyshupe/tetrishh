@@ -343,9 +343,15 @@ function compute_layout() {
     # Piece preview lives in the left panel, a few rows below the score.
     preview_x=1
     preview_y=$(( stats_y + 5 ))
-    # Up-time counter sits on row 0, over the well.
+    # Up-time counter sits on row 0, centred over the well interior. The
+    # interior is COLS*CELL_W columns wide and starts at well_x+2 (just past the
+    # "<!" border); the label "UP TIME MM:SS" is a fixed 13 chars (MM:SS is
+    # zero-padded), so centre it by insetting (interior - 13) / 2 columns.
     uptime_y=0
-    uptime_x=$(( well_x ))
+    local uptime_label_w=13
+    local uptime_inset=$(( (interior - uptime_label_w) / 2 ))
+    (( uptime_inset < 0 )) && uptime_inset=0
+    uptime_x=$(( well_x + 2 + uptime_inset ))
 }
 
 # ---------------------------------------------------------------------------
@@ -537,7 +543,7 @@ function draw_stats() {
     # back (the old "% 1000" display made a 4-5 digit score look like it reset)
     # and always stays left of the well border. The thousands are also shown as
     # markers on the row below, matching the original's under-score indicator.
-    cursor "$stats_x" $(( stats_y + 2 )); printf 'SCORE:  %s' "$(cwrap "$C_YELLOW" "$(rnum "$score" 7)")"
+    cursor "$stats_x" $(( stats_y + 2 )); printf 'SCORE:   %s' "$(cwrap "$C_YELLOW" "$(rnum "$score" 7)")"
     draw_score_1000s
 }
 
