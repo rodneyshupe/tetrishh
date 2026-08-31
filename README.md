@@ -17,8 +17,8 @@ X X X X               <!. . . [][][]. . . . !>   1: SHOW NEXT
                       <!. . . . []. . . . . !>   0: ERASE THIS TEXT
  NEXT:                <!. . . . . . . . . . !>      SPACE - DROP
                       <!. . . . . . . . . . !>
- [][][][]             <!. . . . . . . . . . !>
-                      <!. . . . . . . . . . !>
+   [][]               <!. . . . . . . . . . !>
+     [][]             <!. . . . . . . . . . !>
                       <!. . . . . . . . . . !>
                       <!. . . . . . . . . . !>
                       <!. . . . . . . . . . !>
@@ -49,7 +49,7 @@ looked on that terminal. The one change is language — the original's Russian
 labels (`ПОЛНЫХ СТРОК`, `УРОВЕНЬ`, `СЧЁТ`, and the key list on the right) are
 rendered here in English.
 
-Why Bash? Because it's the same reason I ported [TREK52](http://github.com/rodneyshupe/trek52/)
+Why Bash? Because it's the same reason I ported [TREK52](http://github.com/rodneyshupe/trek52sh/)
 to the shell: I have a habit of writing things in Bash that have no business
 being written in Bash, purely for the fun of it. A full-screen, cursor-addressed
 game with real-time gravity, collision detection, piece rotation and line
