@@ -9,10 +9,10 @@ SSH — using standard ANSI escape sequences and **pure Bash for the whole
 engine**. No external tools are required beyond a shell.
 
 ```text
-                      UP TIME 06:30
+                           UP TIME 06:30
 FULL LINES:   31      <!. . . . . . . . . . !>   7: LEFT       9: RIGHT
 LEVEL:         4      <!. . . . . . . . . . !>         8: ROTATE
-SCORE:     4195       <!. . . . . . . . . . !>   4: SPEED UP   5: DROP
+SCORE:      4195      <!. . . . . . . . . . !>   4: SPEED UP   5: DROP
 X X X X               <!. . . [][][]. . . . !>   1: SHOW NEXT
                       <!. . . . []. . . . . !>   0: ERASE THIS TEXT
  NEXT:                <!. . . . . . . . . . !>      SPACE - DROP
