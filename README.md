@@ -106,6 +106,7 @@ chmod +x tetris.sh
 ./tetris.sh --sound      # bell on line clears (sound level 1)
 ./tetris.sh --sound=2    # also bell on every move/rotate (level 2; or -s -s)
 ./tetris.sh --music      # loop the Tetris theme while playing (same as --sound=3)
+./tetris.sh --music -v 80  # theme at 80% volume (default 50)
 ./tetris.sh --next       # show the piece preview from the start
 ./tetris.sh --level 5    # start at level 5 (1-9)
 ./tetris.sh --help       # usage
@@ -215,6 +216,10 @@ levels:
 The theme is synthesized in pure Bash — a square-wave voice built from integer
 sample math — and written to a temporary WAV once per session. No audio files
 are shipped or downloaded.
+
+The music volume defaults to **50%** and can be adjusted with
+`-v N` / `--musicvolume N` (0–100). For example, `--music -v 80` plays the
+theme at 80% volume.
 
 The bell is sounded in the background so it never delays the falling piece or
 your keypresses. Whether you hear a tone, see a visual flash, or nothing at all

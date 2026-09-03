@@ -84,6 +84,7 @@ declare -r DEFAULT_SOUND_LEVEL=${SOUND_OFF}
 # Arguments (initialized from the defaults; set by parse_arguments).
 declare arg_use_colour=${DEFAULT_USE_COLOUR}
 declare arg_sound_level=${DEFAULT_SOUND_LEVEL}
+declare arg_music_volume=50          # music volume as a percentage (0-100), default 50%
 declare arg_start_level=${MIN_LEVEL}
 
 MIN_COLS=${DEFAULT_MIN_COLS}
@@ -247,6 +248,7 @@ FLAGS:
 
 OPTIONS:
     -l, --level <N>     Start at level N (${MIN_LEVEL}-${MAX_LEVEL})
+    -v, --musicvolume <N>  Music volume as a percentage (0-100, default 50)
 
 CONTROLS:
     7 / j / Left        Move left
@@ -319,6 +321,20 @@ function parse_arguments() {
         fi
         shift
         ;;
+      -v|--musicvolume)
+        shift
+        if [[ $# -eq 0 || ! "$1" =~ ^[0-9]+$ ]]; then
+          printf 'Option --musicvolume requires a number 0-100\n\n' >&2
+          usage >&2
+          exit 2
+        fi
+        arg_music_volume=$(( 10#$1 ))
+        if (( arg_music_volume < 0 || arg_music_volume > 100 )); then
+          printf 'Music volume must be between 0 and 100\n\n' >&2
+          exit 2
+        fi
+        shift
+        ;;
       -l|--level)
         shift
         if [[ $# -eq 0 || ! "$1" =~ ^[0-9]+$ ]]; then
@@ -385,7 +401,7 @@ function ring_bell() {
 # Music synthesis parameters. 44100 Hz gives the integer square-wave period
 # enough resolution to stay in tune; amplitude stays well under the 16-bit peak.
 declare -r MUSIC_SR=44100
-declare -r MUSIC_AMP=4500
+declare -r MUSIC_AMP_MAX=4500      # peak amplitude at 100% volume
 declare -r MUSIC_TEMPO_BPM=150
 
 # Playback state: PID of the background replay loop, the temp WAV path, and the
@@ -492,6 +508,9 @@ function music_note_pcm() {
 # music_write_wav PATH -> synthesize the whole melody to a 16-bit mono WAV file.
 function music_write_wav() {
     local path=$1 entry pitch mb chz ns total=0 data_bytes
+
+    # Compute the actual amplitude from the volume percentage (0-100).
+    local MUSIC_AMP=$(( MUSIC_AMP_MAX * arg_music_volume / 100 ))
 
     # Precompute the two square-wave levels and silence as escape strings.
     music_le16_esc "$MUSIC_AMP";        MUSIC_HI_ESC="$MUSIC_ESC"
