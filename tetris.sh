@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 declare -r TITLE="TETRISH"
-declare -r VERSION="1.0.2"
+declare -r VERSION="1.2.1"
 declare -r AUTHOR="Rodney Shupe <rodney@shupe.ca>"
 declare -r ABOUT="A clone of the original text-based Tetris for standard terminals, written in Bash."
 
@@ -400,9 +400,12 @@ function ring_bell() {
 
 # Music synthesis parameters. 44100 Hz gives the integer square-wave period
 # enough resolution to stay in tune; amplitude stays well under the 16-bit peak.
+# The melody is repeated MUSIC_REPEATS times in the WAV so the file plays longer
+# before the player loops it, minimizing the audible gap between loop passes.
 declare -r MUSIC_SR=44100
 declare -r MUSIC_AMP_MAX=1000      # peak amplitude at 100% volume
 declare -r MUSIC_TEMPO_BPM=150
+declare -r MUSIC_REPEATS=2         # A+B is played this many times per WAV
 
 # Playback state: PID of the background replay loop, the temp WAV path, and the
 # temp directory that holds it (removed on cleanup).
@@ -527,11 +530,16 @@ function music_write_wav() {
     music_le16_esc 0;                   MUSIC_ZERO_ESC="$MUSIC_ESC"
 
     # Total emitted samples (header must state the data size up front).
-    for entry in "${MUSIC_MELODY[@]}"; do
-        read -r pitch mb <<<"$entry"
-        chz=$(music_freq_chz "$pitch")
-        ns=$(music_note_samples "$mb")
-        total=$(( total + $(music_emitted_samples "$chz" "$ns") ))
+    # The melody is repeated MUSIC_REPEATS times so the WAV plays longer before
+    # the player loops it, minimizing the audible gap between passes.
+    local rep
+    for (( rep=0; rep<MUSIC_REPEATS; rep++ )); do
+        for entry in "${MUSIC_MELODY[@]}"; do
+            read -r pitch mb <<<"$entry"
+            chz=$(music_freq_chz "$pitch")
+            ns=$(music_note_samples "$mb")
+            total=$(( total + $(music_emitted_samples "$chz" "$ns") ))
+        done
     done
     data_bytes=$(( total * 2 ))
 
@@ -549,12 +557,14 @@ function music_write_wav() {
         music_le16_esc 16;                     printf '%b' "$MUSIC_ESC"
         printf 'data'
         music_le32_esc "$data_bytes";          printf '%b' "$MUSIC_ESC"
-        # PCM samples.
-        for entry in "${MUSIC_MELODY[@]}"; do
-            read -r pitch mb <<<"$entry"
-            chz=$(music_freq_chz "$pitch")
-            ns=$(music_note_samples "$mb")
-            music_note_pcm "$chz" "$ns"
+        # PCM samples (melody repeated MUSIC_REPEATS times to match header).
+        for (( rep=0; rep<MUSIC_REPEATS; rep++ )); do
+            for entry in "${MUSIC_MELODY[@]}"; do
+                read -r pitch mb <<<"$entry"
+                chz=$(music_freq_chz "$pitch")
+                ns=$(music_note_samples "$mb")
+                music_note_pcm "$chz" "$ns"
+            done
         done
     } >"$path"
 }
