@@ -417,14 +417,18 @@ function music_freq_chz() {
     case "$1" in
         A4)   echo 44000 ;; B4)   echo 49388 ;; C5) echo 52325 ;; D5) echo 58733 ;;
         E5)   echo 65925 ;; F5)   echo 69846 ;; G5) echo 78399 ;; A5) echo 88000 ;;
+        GS4)  echo 41530 ;; GS5)  echo 83061 ;;   # G#4 / G#5 (B-section)
         *)    echo 0 ;;
     esac
 }
 
 # The melody as "PITCH MILLIBEATS" (1000 = a quarter-note beat), so all timing
-# is integer. Korobeiniki's familiar two-phrase "A" theme and its repeat.
+# is integer. This is the full Korobeiniki tune: the well-known "A" theme (two
+# phrases) followed by the calmer, lower "B" theme (two phrases), so the loop
+# plays the whole song before repeating rather than just the opening phrase.
 declare -a MUSIC_MELODY
 MUSIC_MELODY=(
+    # --- A section (the famous opening), phrase 1 + variation ---
     "E5 1000" "B4 500"  "C5 500"  "D5 1000" "C5 500"  "B4 500"
     "A4 1000" "A4 500"  "C5 500"  "E5 1000" "D5 500"  "C5 500"
     "B4 1500" "C5 500"  "D5 1000" "E5 1000"
@@ -433,6 +437,11 @@ MUSIC_MELODY=(
     "E5 1500" "C5 500"  "E5 1000" "D5 500"  "C5 500"
     "B4 1000" "B4 500"  "C5 500"  "D5 1000" "E5 1000"
     "C5 1000" "A4 1000" "A4 1000" "REST 1000"
+    # --- B section (lower, sustained), phrase 1 + phrase 2 ---
+    "E5 2000" "C5 2000" "D5 2000" "B4 2000"
+    "C5 2000" "A4 2000" "GS4 2000" "REST 1000"
+    "E5 2000" "C5 2000" "D5 2000" "B4 2000"
+    "C5 1000" "E5 1000" "A5 2000" "GS5 2000"
 )
 
 # Little-endian octal-escape helpers (expanded later with printf %b so any byte,
