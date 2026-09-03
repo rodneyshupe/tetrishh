@@ -85,6 +85,11 @@ arithmetic, with nothing forked out to an external program.
   official Guideline colour. Off by default, so the original monochrome look is
   preserved. The colour codes have zero display width, so alignment is identical
   either way.
+- **Optional sound.** A `-s` / `--sound` flag adds sound, off by default, with
+  three levels: level 1 bells on a line clear, level 2 also bells on every move
+  and rotate, and level 3 loops the Tetris theme (Korobeiniki) in the background
+  while you play (with the bell off). Everything is synthesized in pure Bash —
+  no audio files ship with the game.
 
 ## Requirements
 
@@ -98,6 +103,9 @@ arithmetic, with nothing forked out to an external program.
 chmod +x tetris.sh
 ./tetris.sh              # play in classic monochrome
 ./tetris.sh --colour     # play with coloured Tetriminos
+./tetris.sh --sound      # bell on line clears (sound level 1)
+./tetris.sh --sound=2    # also bell on every move/rotate (level 2; or -s -s)
+./tetris.sh --music      # loop the Tetris theme while playing (same as --sound=3)
 ./tetris.sh --next       # show the piece preview from the start
 ./tetris.sh --level 5    # start at level 5 (1-9)
 ./tetris.sh --help       # usage
@@ -128,7 +136,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/rodneyshupe/tetrish/main/tet
 curl -fsSL https://raw.githubusercontent.com/rodneyshupe/tetrish/main/tetris.sh | bash -s -- --colour
 ```
 
-Either form accepts any of the game's flags, e.g. `--next`, `--level 5`.
+Either form accepts any of the game's flags, e.g. `--sound=2`, `--next`,
+`--level 5`. (In the plain-pipe form the `-s` right after `bash` is bash's own
+"read from stdin" flag, not the game's sound flag — the game's flags all go
+after the `--`.)
 
 > **Caution:** piping a remote script straight into a shell runs whatever that
 > URL currently serves, sight unseen. Read the source first if you don't trust
@@ -185,6 +196,29 @@ of it; a **hard drop** sends it straight to the bottom and locks it immediately.
 
 Running with `-c` / `--colour` draws each mino as a `[]` pair tinted in its
 Tetrimino's official Tetris Guideline colour, and tints the score.
+
+## Sound mode
+
+Running with `-s` / `--sound` adds sound. It's off by default and has three
+levels:
+
+- **Level 1** — bell on each line clear. Select with a single `-s` / `--sound`.
+- **Level 2** — also bell on every move and rotate. Select by repeating the flag
+  (`-s -s`) or explicitly with `--sound=2` (or `-s2`).
+- **Level 3** — loop the Tetris theme (Korobeiniki) in the background while a
+  game is in progress; the bell is off at this level. Select with `-m` /
+  `--music`, or with `-s -s -s` / `--sound=3` (or `-s3`). The music starts when a
+  game begins, stops at game over, and is cleaned up on quit or Ctrl-C. It needs
+  a WAV player (`afplay` on macOS; `aplay`/`paplay`/`ffplay` on Linux); without
+  one, level 3 is silent.
+
+The theme is synthesized in pure Bash — a square-wave voice built from integer
+sample math — and written to a temporary WAV once per session. No audio files
+are shipped or downloaded.
+
+The bell is sounded in the background so it never delays the falling piece or
+your keypresses. Whether you hear a tone, see a visual flash, or nothing at all
+depends on your terminal's bell settings.
 
 ## Implementation notes
 

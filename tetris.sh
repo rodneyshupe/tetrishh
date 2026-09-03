@@ -69,8 +69,21 @@ declare -r SCREEN_ROWS=25
 # Colour is off by default so the original monochrome look is preserved.
 declare -r DEFAULT_USE_COLOUR=${FALSE}
 
+# Sound level: 0 = off, 1 = bell on line clears only, 2 = also bell on every
+# move/rotate; 3 = loop the Korobeiniki theme in the background while playing
+# (the bell is silent at level 3, since the music replaces it). Off by default.
+# Each -s / --sound raises the level by one (so -ss selects level 2); --sound=N
+# / -sN sets it explicitly.
+declare -r SOUND_OFF=0
+declare -r SOUND_CLEARS=1
+declare -r SOUND_MOVES=2
+declare -r SOUND_MUSIC=3
+declare -r SOUND_MAX=${SOUND_MUSIC}
+declare -r DEFAULT_SOUND_LEVEL=${SOUND_OFF}
+
 # Arguments (initialized from the defaults; set by parse_arguments).
 declare arg_use_colour=${DEFAULT_USE_COLOUR}
+declare arg_sound_level=${DEFAULT_SOUND_LEVEL}
 declare arg_start_level=${MIN_LEVEL}
 
 MIN_COLS=${DEFAULT_MIN_COLS}
@@ -127,6 +140,14 @@ clear_line="${ESC}[K"
 # display width, so screen alignment is unaffected either way. USE_COLOUR is a
 # boolean (TRUE/FALSE); parse_arguments sets it from arg_use_colour.
 USE_COLOUR=${DEFAULT_USE_COLOUR}
+
+# Sound support (enabled with -s / --sound). Off by default. SOUND_LEVEL is one
+# of SOUND_OFF / SOUND_CLEARS / SOUND_MOVES / SOUND_MUSIC: at SOUND_CLEARS the
+# bell rings on a line clear, at SOUND_MOVES it also rings on every move/rotate,
+# and at SOUND_MUSIC the Korobeiniki theme loops in the background instead (the
+# bell is silent). ring_bell takes the minimum level at which it should sound.
+# parse_arguments sets SOUND_LEVEL from arg_sound_level (via main).
+SOUND_LEVEL=${DEFAULT_SOUND_LEVEL}
 C_RESET="${ESC}[0m"
 C_GREEN="${ESC}[32m"
 C_YELLOW="${ESC}[33m"
@@ -216,6 +237,11 @@ USAGE:
 FLAGS:
     -c, --colour        Enable coloured blocks and status
     -n, --next          Show the next piece from the start
+    -s, --sound         Enable sound. Repeat (-s -s -s) or use --sound=N for a
+                        level. Level 1: bell on line clears; level 2: also bell
+                        on every move/rotate; level 3: loop the Tetris theme
+                        (Korobeiniki) during play (bell off)
+    -m, --music         Play the Tetris theme during play (same as --sound=3)
     -h, --help          Prints help information
     -V, --version       Prints version information
 
@@ -259,6 +285,40 @@ function parse_arguments() {
         show_next=${TRUE}
         shift
         ;;
+      -s|--sound)
+        # Bare flag raises the sound level by one, capped at SOUND_MAX, so a
+        # single -s is level 1 (line clears), -s -s is level 2 (also move/
+        # rotate), and -s -s -s is level 3 (background music).
+        arg_sound_level=$(( arg_sound_level + 1 ))
+        (( arg_sound_level > SOUND_MAX )) && arg_sound_level=${SOUND_MAX}
+        shift
+        ;;
+      -ss)
+        # Bundled shorthand for level 2 (move/rotate bells).
+        arg_sound_level=${SOUND_MOVES}
+        shift
+        ;;
+      -sss)
+        # Bundled shorthand for level 3 (background music).
+        arg_sound_level=${SOUND_MUSIC}
+        shift
+        ;;
+      -m|--music)
+        # Convenience alias: jump straight to level 3 (background music),
+        # equivalent to -s -s -s.
+        arg_sound_level=${SOUND_MUSIC}
+        shift
+        ;;
+      -s[0-9]|--sound=[0-9])
+        # Explicit level: -sN or --sound=N (N is the trailing digit).
+        arg_sound_level=${1: -1}
+        if (( arg_sound_level > SOUND_MAX )); then
+          printf 'Sound level must be %d-%d\n\n' "${SOUND_OFF}" "${SOUND_MAX}" >&2
+          usage >&2
+          exit 2
+        fi
+        shift
+        ;;
       -l|--level)
         shift
         if [[ $# -eq 0 || ! "$1" =~ ^[0-9]+$ ]]; then
@@ -297,6 +357,244 @@ function cwrap() {
     if (( USE_COLOUR == TRUE )); then printf '%s%s%s' "$1" "$2" "$C_RESET"
     else printf '%s' "$2"
     fi
+}
+
+# ring_bell MIN_LEVEL -> sound the terminal bell, but only when the active
+# SOUND_LEVEL is at least MIN_LEVEL (so line-clear bells pass MIN=SOUND_CLEARS
+# and move/rotate bells pass MIN=SOUND_MOVES). Silent at SOUND_MUSIC: the
+# background theme replaces the bell there, so bells are suppressed above
+# SOUND_MOVES. Run in the background (`tput bel &`) and disowned so the bell
+# never blocks the gravity/input loop; stderr is silenced in case the terminfo
+# entry lacks a bell capability. A no-op when sound is off or below MIN_LEVEL.
+function ring_bell() {
+    (( SOUND_LEVEL >= $1 && SOUND_LEVEL <= SOUND_MOVES )) || return 0
+    tput bel 2>/dev/null &
+    disown 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
+#  Background music (sound level 3): Korobeiniki, the Tetris theme
+# ---------------------------------------------------------------------------
+# At SOUND_MUSIC the theme loops in the background while a game is in progress.
+# The tune is synthesized once to a temp WAV (pure Bash -- a square-wave voice
+# built from integer sample math, no awk/bc), then a background loop replays it
+# with the platform's WAV player until the game ends. It is kept inline (rather
+# than shelling out to a helper script) so the game stays a single
+# self-contained script, which matters when it is run via `curl | bash`.
+
+# Music synthesis parameters. 44100 Hz gives the integer square-wave period
+# enough resolution to stay in tune; amplitude stays well under the 16-bit peak.
+declare -r MUSIC_SR=44100
+declare -r MUSIC_AMP=4500
+declare -r MUSIC_TEMPO_BPM=150
+
+# Playback state: PID of the background replay loop, the temp WAV path, and the
+# temp directory that holds it (removed on cleanup).
+MUSIC_PID=""
+MUSIC_WAV=""
+MUSIC_WAV_DIR=""
+
+# music_freq_chz NAME -> echo the note frequency in centihertz (Hz*100), 0 for a
+# rest/unknown. Centihertz preserves two decimals of the equal-tempered pitch so
+# the rounded integer period lands in tune. (bash 3.2 has no associative arrays.)
+function music_freq_chz() {
+    case "$1" in
+        A4)   echo 44000 ;; B4)   echo 49388 ;; C5) echo 52325 ;; D5) echo 58733 ;;
+        E5)   echo 65925 ;; F5)   echo 69846 ;; G5) echo 78399 ;; A5) echo 88000 ;;
+        *)    echo 0 ;;
+    esac
+}
+
+# The melody as "PITCH MILLIBEATS" (1000 = a quarter-note beat), so all timing
+# is integer. Korobeiniki's familiar two-phrase "A" theme and its repeat.
+declare -a MUSIC_MELODY
+MUSIC_MELODY=(
+    "E5 1000" "B4 500"  "C5 500"  "D5 1000" "C5 500"  "B4 500"
+    "A4 1000" "A4 500"  "C5 500"  "E5 1000" "D5 500"  "C5 500"
+    "B4 1500" "C5 500"  "D5 1000" "E5 1000"
+    "C5 1000" "A4 1000" "A4 1000" "REST 1000"
+    "D5 1000" "F5 500"  "A5 500"  "G5 500"  "F5 500"
+    "E5 1500" "C5 500"  "E5 1000" "D5 500"  "C5 500"
+    "B4 1000" "B4 500"  "C5 500"  "D5 1000" "E5 1000"
+    "C5 1000" "A4 1000" "A4 1000" "REST 1000"
+)
+
+# Little-endian octal-escape helpers (expanded later with printf %b so any byte,
+# including NUL, round-trips). Each sets MREP/ESC-style output via a global.
+MUSIC_ESC=""
+function music_le16_esc() {
+    local n=$1; (( n < 0 )) && n=$(( n + 65536 ))
+    printf -v MUSIC_ESC '\\%03o\\%03o' "$(( n & 255 ))" "$(( (n >> 8) & 255 ))"
+}
+function music_le32_esc() {
+    local n=$1
+    printf -v MUSIC_ESC '\\%03o\\%03o\\%03o\\%03o' \
+        "$(( n & 255 ))" "$(( (n >> 8) & 255 ))" \
+        "$(( (n >> 16) & 255 ))" "$(( (n >> 24) & 255 ))"
+}
+
+# music_repeat UNIT COUNT -> set MUSIC_REP to COUNT copies of UNIT via binary
+# doubling (O(log COUNT) concatenations), so long sample runs are cheap.
+MUSIC_REP=""
+function music_repeat() {
+    local cur=$1 count=$2 acc=""
+    while (( count > 0 )); do
+        (( count & 1 )) && acc="$acc$cur"
+        cur="$cur$cur"; count=$(( count >> 1 ))
+    done
+    MUSIC_REP="$acc"
+}
+
+# music_period FREQ_CHZ -> echo the square-wave period in whole samples, rounding
+# the FULL period to nearest (odd allowed). round(sr/freq) with freq=chz/100 is,
+# in integer math, (2*sr*100 + chz) / (2*chz).
+function music_period() {
+    local chz=$1 p=$(( (2 * MUSIC_SR * 100 + chz) / (2 * chz) ))
+    (( p < 2 )) && p=2
+    echo "$p"
+}
+
+# music_note_samples MILLIBEATS -> whole sample count for a note length.
+# samples = millibeats * 60 * sr / (bpm * 1000).
+function music_note_samples() {
+    echo $(( $1 * 60 * MUSIC_SR / (MUSIC_TEMPO_BPM * 1000) ))
+}
+
+# music_emitted_samples FREQ_CHZ NSAMPLES -> how many samples the note actually
+# emits: pitched notes are snapped to whole periods (mirrors music_note_pcm), a
+# rest is verbatim. Used to size the WAV header so it matches the PCM exactly.
+function music_emitted_samples() {
+    local chz=$1 ns=$2 period nper
+    (( chz <= 0 )) && { echo "$ns"; return; }
+    period=$(music_period "$chz"); nper=$(( ns / period )); (( nper < 1 )) && nper=1
+    echo $(( nper * period ))
+}
+
+# music_note_pcm FREQ_CHZ NSAMPLES -> print raw PCM for one note (square wave, or
+# silence when FREQ_CHZ<=0). Emitted as whole periods so edges land on a level
+# boundary (no clicks) without per-sample envelope work; an odd period puts the
+# extra sample in the high half.
+function music_note_pcm() {
+    local chz=$1 ns=$2
+    if (( chz <= 0 )); then
+        music_repeat "$MUSIC_ZERO_ESC" "$ns"; printf '%b' "$MUSIC_REP"; return
+    fi
+    local period hi lo nper
+    period=$(music_period "$chz")
+    hi=$(( (period + 1) / 2 )); lo=$(( period - hi ))
+    nper=$(( ns / period )); (( nper < 1 )) && nper=1
+    music_repeat "$MUSIC_HI_ESC" "$hi"; local hi_block="$MUSIC_REP"
+    music_repeat "$MUSIC_LO_ESC" "$lo"; local lo_block="$MUSIC_REP"
+    music_repeat "$hi_block$lo_block" "$nper"
+    printf '%b' "$MUSIC_REP"
+}
+
+# music_write_wav PATH -> synthesize the whole melody to a 16-bit mono WAV file.
+function music_write_wav() {
+    local path=$1 entry pitch mb chz ns total=0 data_bytes
+
+    # Precompute the two square-wave levels and silence as escape strings.
+    music_le16_esc "$MUSIC_AMP";        MUSIC_HI_ESC="$MUSIC_ESC"
+    music_le16_esc "$(( -MUSIC_AMP ))"; MUSIC_LO_ESC="$MUSIC_ESC"
+    music_le16_esc 0;                   MUSIC_ZERO_ESC="$MUSIC_ESC"
+
+    # Total emitted samples (header must state the data size up front).
+    for entry in "${MUSIC_MELODY[@]}"; do
+        read -r pitch mb <<<"$entry"
+        chz=$(music_freq_chz "$pitch")
+        ns=$(music_note_samples "$mb")
+        total=$(( total + $(music_emitted_samples "$chz" "$ns") ))
+    done
+    data_bytes=$(( total * 2 ))
+
+    {
+        # WAV header (44 bytes, PCM).
+        printf 'RIFF'
+        music_le32_esc $(( 36 + data_bytes )); printf '%b' "$MUSIC_ESC"
+        printf 'WAVE'; printf 'fmt '
+        music_le32_esc 16;                     printf '%b' "$MUSIC_ESC"
+        music_le16_esc 1;                      printf '%b' "$MUSIC_ESC"   # PCM
+        music_le16_esc 1;                      printf '%b' "$MUSIC_ESC"   # mono
+        music_le32_esc "$MUSIC_SR";            printf '%b' "$MUSIC_ESC"
+        music_le32_esc $(( MUSIC_SR * 2 ));    printf '%b' "$MUSIC_ESC"
+        music_le16_esc 2;                      printf '%b' "$MUSIC_ESC"
+        music_le16_esc 16;                     printf '%b' "$MUSIC_ESC"
+        printf 'data'
+        music_le32_esc "$data_bytes";          printf '%b' "$MUSIC_ESC"
+        # PCM samples.
+        for entry in "${MUSIC_MELODY[@]}"; do
+            read -r pitch mb <<<"$entry"
+            chz=$(music_freq_chz "$pitch")
+            ns=$(music_note_samples "$mb")
+            music_note_pcm "$chz" "$ns"
+        done
+    } >"$path"
+}
+
+# music_player_cmd -> echo the available WAV player command, or empty if none.
+function music_player_cmd() {
+    if   command -v afplay >/dev/null 2>&1; then echo afplay
+    elif command -v aplay  >/dev/null 2>&1; then echo "aplay -q"
+    elif command -v paplay >/dev/null 2>&1; then echo paplay
+    elif command -v ffplay >/dev/null 2>&1; then echo "ffplay -nodisp -autoexit -loglevel quiet"
+    fi
+}
+
+# music_start -> begin looping the theme in the background (level 3 only). Synth
+# the WAV once (lazily, on first start), then launch a background replay loop and
+# record its PID. No-op unless SOUND_LEVEL is SOUND_MUSIC, if a player is
+# unavailable, or if music is already playing.
+function music_start() {
+    (( SOUND_LEVEL == SOUND_MUSIC )) || return 0
+    [[ -n "$MUSIC_PID" ]] && return 0            # already playing
+    local player; player=$(music_player_cmd)
+    [[ -z "$player" ]] && return 0               # no player available; stay silent
+
+    if [[ -z "$MUSIC_WAV" ]]; then
+        # macOS mktemp only substitutes X's at the very END of the template, so
+        # the ".wav" cannot follow them. Make a temp dir (X's last) and put a
+        # fixed-named WAV inside it; MUSIC_WAV_DIR is removed in music_cleanup.
+        MUSIC_WAV_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tetrish-music.XXXXXX" 2>/dev/null) || { MUSIC_WAV=""; return 0; }
+        MUSIC_WAV="$MUSIC_WAV_DIR/korobeiniki.wav"
+        music_write_wav "$MUSIC_WAV"
+    fi
+
+    # Background loop: replay the clip forever. Player output is silenced so it
+    # can't corrupt the game screen. Record the loop's PID for music_stop.
+    ( while :; do $player "$MUSIC_WAV" >/dev/null 2>&1 || break; done ) &
+    MUSIC_PID=$!
+    disown 2>/dev/null
+}
+
+# music_stop -> stop background music if playing. Killing the loop subshell
+# alone is not enough: its player child (afplay) gets reparented to init and
+# keeps playing, and once the loop is gone `pkill -P` can no longer find that
+# child. So capture the current player child FIRST (while the loop still owns
+# it), then kill the loop so it stops respawning, then kill the captured child.
+# A short retry catches the rare case where the loop had just spawned a new
+# child in the gap.
+function music_stop() {
+    [[ -z "$MUSIC_PID" ]] && return 0
+    local child tries
+    child=$(pgrep -P "$MUSIC_PID" 2>/dev/null)   # the player it is running now
+    kill "$MUSIC_PID" 2>/dev/null                # stop the respawning loop
+    [[ -n "$child" ]] && kill $child 2>/dev/null # stop the (now-orphaned) player
+    wait "$MUSIC_PID" 2>/dev/null
+    # Safety net: if a player slipped through, kill any still pointing at our WAV.
+    for tries in 1 2 3; do
+        pgrep -f "$MUSIC_WAV" >/dev/null 2>&1 || break
+        pkill -f "$MUSIC_WAV" 2>/dev/null
+        sleep 0.05
+    done
+    MUSIC_PID=""
+}
+
+# music_cleanup -> stop music and remove the temp WAV + its dir (called from the
+# exit trap).
+function music_cleanup() {
+    music_stop
+    [[ -n "$MUSIC_WAV_DIR" ]] && rm -rf "$MUSIC_WAV_DIR" 2>/dev/null
+    MUSIC_WAV=""; MUSIC_WAV_DIR=""
 }
 
 # cursor X Y -> move the cursor to (x,y), 0-indexed (column x, row y).
@@ -930,6 +1228,7 @@ function lock_and_next() {
     pieces_locked=$(( pieces_locked + 1 ))   # drives the time-based speed-up
     clear_full_lines
     if (( CLEARED_LINES > 0 )); then
+        ring_bell "$SOUND_CLEARS"   # audible cue on a line clear (level 1+)
         lines_cleared=$(( lines_cleared + CLEARED_LINES ))
         score_lines "$CLEARED_LINES"
         maybe_level_up
@@ -987,15 +1286,22 @@ function play_game() {
         # Handle a keypress if one arrived (this does not touch the gravity clock).
         if [[ -n "$KEY" ]]; then
             case "$KEY" in
-                7|j|LEFT)   try_move -1 0 ;;          # shift left
-                9|l|RIGHT)  try_move 1 0 ;;           # shift right
-                8|k|UP)     try_rotate "$TRUE" ;;     # rotate
+                7|j|LEFT)   try_move -1 0                    # shift left
+                    (( MOVED == TRUE )) && ring_bell "$SOUND_MOVES" ;;
+                9|l|RIGHT)  try_move 1 0                     # shift right
+                    (( MOVED == TRUE )) && ring_bell "$SOUND_MOVES" ;;
+                8|k|UP)     try_rotate "$TRUE"               # rotate
+                    (( MOVED == TRUE )) && ring_bell "$SOUND_MOVES" ;;
                 4|DOWN)                               # soft drop (one row): 4 or Down arrow
                     try_move 0 1
-                    (( MOVED == TRUE )) && gravity_accum=0   # a manual step resets gravity
+                    if (( MOVED == TRUE )); then
+                        gravity_accum=0                # a manual step resets gravity
+                        ring_bell "$SOUND_MOVES"       # move/rotate bell (level 2)
+                    fi
                     ;;
                 5|' ')                                # hard drop: Space
                     hard_drop
+                    ring_bell "$SOUND_MOVES"           # a drop is a move too (level 2)
                     lock_and_next
                     draw_piece_overlay
                     (( SPAWN_OK != TRUE )) && topped_out=${TRUE}
@@ -1162,6 +1468,7 @@ function welcome() {
 
 function main() {
     USE_COLOUR=${arg_use_colour}
+    SOUND_LEVEL=${arg_sound_level}
     compute_layout
 
     check_screen_size || exit 1
@@ -1170,11 +1477,16 @@ function main() {
     set_play_tty              # non-canonical, no-echo, VMIN=0/VTIME=1 for timed input
     printf '%s[?25l' "$ESC"   # hide cursor
 
-    trap 'stty "$SANE_TTY" </dev/tty; printf "%s[?25h" "$ESC"; printf "%s" "$clear_screen"; exit 0' EXIT INT TERM
+    # Cleanup on exit: stop background music (and remove its temp file), restore
+    # the terminal mode and cursor, and clear the screen. music_cleanup is a
+    # no-op unless level-3 music was playing.
+    trap 'music_cleanup; stty "$SANE_TTY" </dev/tty; printf "%s[?25h" "$ESC"; printf "%s" "$clear_screen"; exit 0' EXIT INT TERM
 
     welcome
     while (( exit_game == FALSE )); do
+        music_start               # loop the theme during play (level 3 only)
         play_game
+        music_stop                # silence between games / at game over
         (( exit_game == TRUE )) && break
         offer_replay || break
     done
