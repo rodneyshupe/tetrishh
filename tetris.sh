@@ -401,7 +401,7 @@ function ring_bell() {
 # Music synthesis parameters. 44100 Hz gives the integer square-wave period
 # enough resolution to stay in tune; amplitude stays well under the 16-bit peak.
 declare -r MUSIC_SR=44100
-declare -r MUSIC_AMP_MAX=4500      # peak amplitude at 100% volume
+declare -r MUSIC_AMP_MAX=1000      # peak amplitude at 100% volume
 declare -r MUSIC_TEMPO_BPM=150
 
 # Playback state: PID of the background replay loop, the temp WAV path, and the
