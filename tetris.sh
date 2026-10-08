@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 declare -r TITLE="TETRISH"
-declare -r VERSION="1.2.1"
+declare -r VERSION="1.2.2"
 declare -r AUTHOR="Rodney Shupe <rodney@shupe.ca>"
 declare -r ABOUT="A clone of the original text-based Tetris for standard terminals, written in Bash."
 
@@ -1176,10 +1176,11 @@ function maybe_level_up() {
 # ---------------------------------------------------------------------------
 
 # Wait for a keypress OR up to REMAIN_MS milliseconds (whichever comes first).
-# Sets KEY to the character ("UP"/"DOWN"/"LEFT"/"RIGHT" for arrow keys) or empty
-# on timeout, and sets WAITED_MS to how long we actually waited. The caller uses
-# WAITED_MS to keep a running gravity clock, so handling a key does NOT reset the
-# fall timer -- the piece keeps dropping on schedule while you move/rotate it.
+# Sets KEYS to the list of keys that arrived (each a character, or "UP"/"DOWN"/
+# "LEFT"/"RIGHT" for arrow keys) -- empty on timeout -- and sets WAITED_MS to how
+# long we actually waited. The caller uses WAITED_MS to keep a running gravity
+# clock, so handling a key does NOT reset the fall timer -- the piece keeps
+# dropping on schedule while you move/rotate it.
 #
 # Portability: the stock macOS bash is 3.2, whose `read -t` rejects a fractional
 # timeout ("0.8" -> "invalid timeout specification"), so it can't wait a
@@ -1189,42 +1190,73 @@ function maybe_level_up() {
 # immediately with the byte when one is. We loop these 0.1s slices until a key
 # arrives or REMAIN_MS is used up. (A key that arrives mid-slice is counted as a
 # full POLL_MS; close enough for a ~0.1s granularity clock.)
+#
+# A bare `read` keeps collecting bytes until ~0.1s passes with no new input, so
+# keys pressed close together arrive as ONE chunk (e.g. "jjl", or two arrow
+# sequences back to back). decode_keys splits that chunk into separate keys so
+# none are lost.
 KEY=""
+KEYS=()
 WAITED_MS=0
 POLL_MS=100   # driver slice length in ms (matches VTIME=1 tenth-of-a-second)
 function read_key_timeout() {
     local remain=$1 ch
-    KEY=""; WAITED_MS=0
+    KEYS=(); WAITED_MS=0
     while (( WAITED_MS < remain )); do
         ch=""
         IFS= read -rs ch </dev/tty    # returns after ~POLL_MS (empty) or on a keypress
         WAITED_MS=$(( WAITED_MS + POLL_MS ))
         if [[ -n "$ch" ]]; then
-            decode_key "$ch"
+            decode_keys "$ch"
             return
         fi
     done
-    KEY=""
 }
 
-# decode_key CH : set KEY from a just-read chunk. A bare `read` in VMIN/VTIME
-# mode hands back a whole burst at once, so an arrow key arrives as the full
-# escape sequence in CH (e.g. ESC[A, or the SS3 form ESC O A that some terminals
-# send) rather than a lone ESC. So we detect a leading ESC and classify by the
-# sequence's final letter (A/B/C/D). Anything else is passed through as-is.
-function decode_key() {
-    local ch=$1
-    # Not an escape sequence: pass the character straight through.
-    if [[ "${ch:0:1}" != "$ESC" ]]; then KEY="$ch"; return; fi
-    # Arrow keys are ESC [ X or ESC O X; classify by the final letter so we
-    # don't depend on the middle byte ('[' vs 'O') differing between terminals.
-    case "${ch: -1}" in
-        A) KEY="UP" ;;
-        B) KEY="DOWN" ;;
-        C) KEY="RIGHT" ;;
-        D) KEY="LEFT" ;;
-        *) KEY="ESC" ;;
-    esac
+# decode_keys CHUNK : split a just-read chunk into KEYS, one entry per key.
+# Plain characters become one key each. Arrow keys arrive as escape sequences
+# -- ESC [ X, or the SS3 form ESC O X that some terminals send -- and become
+# "UP"/"DOWN"/"LEFT"/"RIGHT" from their final letter, so we don't depend on the
+# middle byte. CSI sequences may carry parameters (e.g. ESC [ 1 ; 5 D), so a
+# CSI runs past its digits/';' to its final byte. Any other escape is "ESC".
+#
+# A run of back-to-back drop keys (Space / 5) collapses to a single drop:
+# holding Space auto-repeats, and those repeats arrive together in one chunk,
+# so without this one long press would drop piece after piece.
+function decode_keys() {
+    local chunk=$1 len=${#1} i=0 c seq key last=""
+    KEYS=()
+    while (( i < len )); do
+        c=${chunk:i:1}
+        if [[ "$c" == "$ESC" ]]; then
+            seq=$c; i=$(( i + 1 ))
+            if [[ "${chunk:i:1}" == "[" ]]; then
+                # CSI: ESC [ then parameters (digits and ';') up to a final byte.
+                seq+="["; i=$(( i + 1 ))
+                while (( i < len )); do
+                    c=${chunk:i:1}; seq+=$c; i=$(( i + 1 ))
+                    [[ "$c" == [0-9\;] ]] || break
+                done
+            elif [[ "${chunk:i:1}" == "O" ]] && (( i + 1 < len )); then
+                # SS3: ESC O X.
+                seq+=${chunk:i:2}; i=$(( i + 2 ))
+            fi
+            case "$seq" in
+                *A) key="UP" ;;
+                *B) key="DOWN" ;;
+                *C) key="RIGHT" ;;
+                *D) key="LEFT" ;;
+                *)  key="ESC" ;;
+            esac
+            (( ${#seq} == 1 )) && key="ESC"   # a lone ESC, not a sequence
+        else
+            key=$c; i=$(( i + 1 ))
+        fi
+        if [[ ( "$key" == ' ' || "$key" == 5 ) && ( "$last" == ' ' || "$last" == 5 ) ]]; then
+            continue
+        fi
+        KEYS+=("$key"); last=$key
+    done
 }
 
 # Blocking single key (for "press any key" prompts / pause). Under VMIN=0/
@@ -1232,7 +1264,8 @@ function decode_key() {
 # pressed. `read` succeeds (status 0) when a key was pressed -- including Enter,
 # which yields an empty string because the newline is the line delimiter -- and
 # fails (nonzero) on a pure timeout with no input. Use that to accept Enter and
-# Space as "any key" while still waiting through idle timeouts. Returns via KEY.
+# Space as "any key" while still waiting through idle timeouts. Returns via KEY
+# (the first key, if several arrived together in one chunk).
 function read_key() {
     local ch status
     while :; do
@@ -1242,7 +1275,7 @@ function read_key() {
         # means Enter was pressed (the newline delimiter was consumed). Either
         # counts as "a key"; a nonzero status with empty content is just the
         # ~0.1s VTIME timeout, so keep waiting.
-        if [[ -n "$ch" ]]; then KEY="$ch"; return; fi
+        if [[ -n "$ch" ]]; then decode_keys "$ch"; KEY=${KEYS[0]:-}; return; fi
         (( status == 0 )) && { KEY=""; return; }
     done
 }
@@ -1310,7 +1343,7 @@ function play_game() {
     # Gravity clock: time accumulated toward the next automatic drop. It is NOT
     # reset when a key is pressed -- only when the piece actually falls a row --
     # so moving/rotating no longer stalls the fall.
-    local topped_out=${FALSE} gravity_accum=0 remain
+    local topped_out=${FALSE} gravity_accum=0 remain k
     while (( topped_out == FALSE )); do
         gravity_delay              # sets GRAVITY_MS from the current level
         # Wait only until the next scheduled drop, so a keypress can't push the
@@ -1321,9 +1354,11 @@ function play_game() {
         gravity_accum=$(( gravity_accum + WAITED_MS ))
         draw_uptime                # refresh the top-of-screen up-time counter
 
-        # Handle a keypress if one arrived (this does not touch the gravity clock).
-        if [[ -n "$KEY" ]]; then
-            case "$KEY" in
+        # Handle every key that arrived (keys pressed close together come in
+        # as one burst). This does not touch the gravity clock. Stop early if a
+        # hard drop tops out -- the rest of the burst has no piece to act on.
+        for (( k=0; k<${#KEYS[@]} && topped_out == FALSE; k++ )); do
+            case "${KEYS[k]}" in
                 7|j|LEFT)   try_move -1 0                    # shift left
                     (( MOVED == TRUE )) && ring_bell "$SOUND_MOVES" ;;
                 9|l|RIGHT)  try_move 1 0                     # shift right
@@ -1350,7 +1385,7 @@ function play_game() {
                 p|P) pause_game ;;
                 q|Q) exit_game=${TRUE}; return ;;
             esac
-        fi
+        done
 
         # Fire gravity whenever the accumulated time reaches the drop interval,
         # regardless of how many keys were handled in the meantime.
