@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 declare -r TITLE="TETRISH"
-declare -r VERSION="1.2.2"
+declare -r VERSION="1.2.3"
 declare -r AUTHOR="Rodney Shupe <rodney@shupe.ca>"
 declare -r ABOUT="A clone of the original text-based Tetris for standard terminals, written in Bash."
 
@@ -1373,11 +1373,18 @@ function play_game() {
                     fi
                     ;;
                 5|' ')                                # hard drop: Space
+                    # Drop to the bottom but don't lock yet: like a gravity
+                    # landing, the piece locks on the next gravity tick, so a
+                    # quick move/rotate can still slide it (and if slid over a
+                    # gap it falls on with gravity). Dropping a piece that is
+                    # already resting on the stack locks it immediately.
                     hard_drop
                     ring_bell "$SOUND_MOVES"           # a drop is a move too (level 2)
-                    lock_and_next
-                    draw_piece_overlay
-                    (( SPAWN_OK != TRUE )) && topped_out=${TRUE}
+                    if (( DROPPED == 0 )); then
+                        lock_and_next
+                        draw_piece_overlay
+                        (( SPAWN_OK != TRUE )) && topped_out=${TRUE}
+                    fi
                     gravity_accum=0
                     ;;
                 1)  if (( show_next == TRUE )); then show_next=${FALSE}; else show_next=${TRUE}; fi; draw_next ;;
